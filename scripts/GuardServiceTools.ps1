@@ -50,8 +50,29 @@ function Get-FileLength([string] $path) {
 function Stop-GuardService {
     $service = Get-Service -Name $script:GuardServiceName -ErrorAction SilentlyContinue
     if ($null -eq $service -or $service.Status -eq 'Stopped') { return }
+    $processId = 0
+    try { $processId = [int] (Get-CimInstance -ClassName Win32_Service -Filter "Name='$script:GuardServiceName'" -ErrorAction Stop).ProcessId } catch { }
     Stop-Service -Name $script:GuardServiceName -Force
     $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    # "Stopped" comes before the process has ended and let go of its files. Seen on 2026-11-30: the
+    # service had been restarted a moment before, and deleting its folder then failed on clrjit.dll.
+    if ($processId -gt 0) {
+        Wait-Process -Id $processId -Timeout 30 -ErrorAction SilentlyContinue
+    }
+}
+
+function Remove-GuardInstallDir {
+    # A file may still be held for a moment after the process ended (a virus scanner, say): try a few times.
+    for ($try = 1; $try -le 5; $try++) {
+        try {
+            Remove-Item -LiteralPath $script:GuardInstallDir -Recurse -Force -ErrorAction Stop
+            return
+        }
+        catch {
+            if ($try -eq 5) { throw "'$script:GuardInstallDir' could not be removed: $($_.Exception.Message)" }
+            Start-Sleep -Seconds 1
+        }
+    }
 }
 
 function Start-GuardService([string] $dataDir) {
@@ -111,7 +132,7 @@ function Install-GuardService([string] $sourceDir, [string] $sysmonServiceName, 
 
     Stop-GuardService
     if (Test-Path -LiteralPath $script:GuardInstallDir) {
-        Remove-Item -LiteralPath $script:GuardInstallDir -Recurse -Force
+        Remove-GuardInstallDir
     }
     New-Item -ItemType Directory -Path $script:GuardInstallDir -Force | Out-Null
     Copy-Item -Path (Join-Path $sourceDir '*') -Destination $script:GuardInstallDir -Recurse -Force

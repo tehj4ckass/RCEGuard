@@ -387,6 +387,11 @@ elseif (Test-Path -LiteralPath $settingsPath) {
     foreach ($path in $clients) { $configArgs += @('--add-client', $path) }
 }
 if ($configArgs.Count -gt 0) {
+    if (-not $SkipService) {
+        # The service is replaced in the next step anyway. Stopped now, the command does not restart
+        # it, and the new service reads the new configuration once, when it starts.
+        Stop-GuardService
+    }
     if (Test-Path -LiteralPath $configExe -PathType Leaf) {
         & $configExe @configArgs
         if ($LASTEXITCODE -ne 0) {

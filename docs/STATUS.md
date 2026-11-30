@@ -118,3 +118,11 @@ Tested with unit tests, the rendered configuration for two clients was validated
 the search found five clients on the development machine. **Not yet run:** `install.ps1` and
 `uninstall.ps1` as administrator with several clients, and a Battle.net client in operation.
 Decisions: [KONZEPT.md](KONZEPT.md) section 24
+
+**Installed with several clients on 2026-11-30:** the first run of `install.ps1` stopped while
+replacing the service (the service had just been restarted, and its folder could not be
+deleted before its process had ended); the guard stayed stopped until the second run. Fixed:
+the script waits for the process to end and no longer restarts the service before replacing
+it. The second run went through: five profiles, the Battle.net client "report only", and the
+events from the time the guard was stopped were read up and only logged. **Still open:**
+`uninstall.ps1` with several clients, and `-BlockChildProcesses` for several clients.

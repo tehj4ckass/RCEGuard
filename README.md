@@ -442,6 +442,7 @@ docs/                                  the pages listed under "Documentation"
 | [docs/TRAY.md](docs/TRAY.md) | the tray application |
 | [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md) | ntfy: what is sent and what to know |
 | [docs/CLIENT-PATCH.md](docs/CLIENT-PATCH.md) | the writable and executable section of the client, and the optional patch |
+| [docs/CLIENT-READS.md](docs/CLIENT-READS.md) | what a client reads on the machine, seen with Process Monitor, and what limits it |
 | [docs/TESTING.md](docs/TESTING.md) | simulator, unit tests, acceptance tests, sensor measurement |
 | [docs/STATUS.md](docs/STATUS.md) | what was built and how it was checked, per milestone |
 | [docs/KONZEPT.md](docs/KONZEPT.md) | the concept and the decisions behind it (German) |

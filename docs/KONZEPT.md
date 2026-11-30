@@ -1692,3 +1692,33 @@ Battle.net-Clients gehören dazu; jeder Client bekommt ein eigenes Profil.
   Wächterschleife). Skripte unter PowerShell 7 und 5.1 ohne Syntaxfehler; Suche echt auf diesem Rechner.
 - *Nicht geprüft:* `install.ps1` und `uninstall.ps1` als Administrator mit mehreren Clients (Auswahl, Profile,
   Exploit Protection für mehrere), ein Battle.net-Client im Betrieb (welche Befunde er auslöst).
+- *Am installierten Dienst (30.11.2026, 16:39 und 16:51):* Erster Lauf von `install.ps1` als Administrator mit
+  fünf gewählten Clients: Sysmon-Konfiguration geladen, vier Profile ergänzt, dann Abbruch beim Austausch des
+  Dienstes. `--add-client` hatte den Dienst eben neu gestartet; `install.ps1` stoppte ihn gleich wieder, Windows
+  meldete „Stopped“, bevor der Prozess beendet war, und das Löschen des Programmordners scheiterte an
+  `clrjit.dll`. Der Dienst blieb gestoppt. Behoben: `Stop-GuardService` wartet auf das Ende des Prozesses, der
+  Ordner wird bis zu fünfmal gelöscht, und `install.ps1` stoppt den Dienst vor `--add-client`, damit der Befehl
+  ihn nicht neu startet. Zweiter Lauf mit dieser Fassung: „Every client has a profile already“, Dienst und
+  Tray-App ersetzt. Der Dienst führt fünf Profile, den Battle.net-Client mit „report only“, und hat die
+  Ereignisse aus der Zeit des Stillstands nachgelesen (R2 Info im Lernmodus, R4 Info, alle nur geloggt).
+
+## 25. Was ein Client auf dem Rechner liest (30.11.2026)
+
+Anlass: Der Inhaber wollte genau wissen, was die Clients abfragen. Sysmon zeichnet für die Clients nur Schreiben
+auf, also hat der Inhaber eine Sitzung des Battle.net-Clients (mit Launcher und Agent, etwa zwei Minuten) mit
+Process Monitor aufgezeichnet; ausgewertet wurde die CSV-Datei. Ergebnis und Anleitung stehen in
+[`docs/CLIENT-READS.md`](CLIENT-READS.md), ohne Programm-, Ordner- und Projektnamen, Adressen oder Kennungen des
+Rechners.
+
+- *Befund:* In etwa zehn Sekunden nach dem Einloggen liest `Wow.exe` den Programmverlauf des Benutzers
+  (UserAssist, RecentDocs, RunMRU, FeatureUsage), die installierten Programme, die Apps mit Kamera- und
+  Mikrofonzugriff, die Benutzerkonten, die `MachineGuid` und die Programmdateien aller laufenden Programme (dazu
+  die Signaturkataloge) und prüft auf Hyper-V. BIOS, Platten, USB und Netzwerkkarten fragt der Client nicht ab.
+  Netzwerk nur zu den Spielservern. Derselbe Zeitraum, in dem R7 den Scan „aus Code, der nicht aus einer Datei
+  geladen wurde“ meldet.
+- *Grenze für RCEGuard:* Lesen verhindert RCEGuard nicht und soll es nicht (kein Eingriff ins Spiel). Sysmon kann
+  Registry-Lesezugriffe nicht aufzeichnen; ein eigener Sensor dafür wäre ein Treiber oder ETW-Kernel-Tracing und
+  ist nicht geplant.
+- *Empfehlung in der Doku statt Funktion:* ein eigenes Standard-Windows-Konto zum Spielen. Nicht ausprobiert, ob
+  der Battle.net-Launcher darin ohne Umwege läuft.
+- *Offen:* dieselbe Aufzeichnung für einen 3.3.5a-Client.
