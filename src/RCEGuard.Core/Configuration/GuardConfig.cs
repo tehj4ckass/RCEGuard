@@ -108,6 +108,14 @@ public sealed record ClientProfile
     /// </summary>
     public bool Learning { get; init; }
 
+    /// <summary>
+    /// Only report for this client: findings are judged and reported as usual, but this client is
+    /// never terminated and its profile never locked down, whatever the mode of the guard. Meant for
+    /// clients whose own helpers (launcher, crash reporter, anti-cheat) would set off rules, such as
+    /// the clients Battle.net installs. Off by default; the mode of the guard does not change it.
+    /// </summary>
+    public bool ReportOnly { get; init; }
+
     /// <summary>Folder of the client with a trailing backslash.</summary>
     public string GameDirectory
     {

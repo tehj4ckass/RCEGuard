@@ -168,4 +168,38 @@ public class ScanBundlerTests
         Assert.Equal("0x1010", finding.Detail);
         Assert.Empty(Bundler().Add(finding));
     }
+
+    [Fact]
+    public void A_scan_says_which_code_asked_counted_per_module()
+    {
+        var bundler = Bundler();
+        bundler.Add(Opened(@"C:\a.exe", 0) with { Caller = "UNKNOWN(0000000012340001)" });
+        bundler.Add(Opened(@"C:\b.exe", 0.1) with { Caller = "UNKNOWN(0000000012340099)" });
+        bundler.Add(Opened(@"C:\c.exe", 0.2) with { Caller = "Wow.exe+1a2b" });
+        bundler.Add(Opened(@"C:\d.exe", 0.3));   // no trace: not counted
+
+        var finding = Assert.Single(bundler.FlushAll());
+
+        Assert.EndsWith(": a.exe, b.exe, c.exe, d.exe; called from code not loaded from a file (UNKNOWN) 2x, Wow.exe 1x", finding.Summary);
+    }
+
+    [Fact]
+    public void The_rule_engine_names_the_caller_from_the_call_trace()
+    {
+        var finding = Assert.Single(TestData.Engine().Evaluate(TestData.Fixture("r7-process-access-read")));
+
+        Assert.Equal("UNKNOWN(00007FFD03E84B4A)", finding.Caller);
+        Assert.EndsWith(@"(0x1010): C:\WINDOWS\Explorer.EXE; called from code not loaded from a file (UNKNOWN(00007FFD03E84B4A))", finding.Summary);
+    }
+
+    [Theory]
+    [InlineData(@"C:\WINDOWS\SYSTEM32\ntdll.dll+1668a4|C:\WINDOWS\System32\KERNELBASE.dll+1bf36|UNKNOWN(00007FFD03E84B4A)", "UNKNOWN(00007FFD03E84B4A)")]
+    [InlineData(@"C:\Windows\SYSTEM32\ntdll.dll+9f4cc|C:\Windows\System32\wow64.dll+1a3f2|C:\Windows\System32\wow64cpu.dll+1783|C:\Windows\SysWOW64\ntdll.dll+72a3c|C:\Windows\SysWOW64\KERNELBASE.dll+11b4f3|C:\Games\WoW\Wow.exe+3c1a2|C:\Games\WoW\Wow.exe+12f00", "Wow.exe+3c1a2")]
+    [InlineData(@"C:\Windows\SysWOW64\ntdll.dll+72a3c|C:\Windows\SysWOW64\KERNEL32.DLL+1f9b2|C:\Games\WoW\Extra.dll+881", "Extra.dll+881")]
+    [InlineData(@"C:\WINDOWS\SYSTEM32\ntdll.dll+1668a4|C:\WINDOWS\System32\KERNELBASE.dll+1bf36", "KERNELBASE.dll+1bf36")]   // only Windows: the outermost
+    [InlineData("", "")]
+    public void The_caller_is_the_first_frame_after_windows(string callTrace, string caller)
+    {
+        Assert.Equal(caller, CallTraceRules.Caller(callTrace));
+    }
 }

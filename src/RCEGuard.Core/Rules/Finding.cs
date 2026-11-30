@@ -73,6 +73,12 @@ public sealed record Finding
     /// <summary>One more value of the event where a rule needs it: for R7 the access rights asked for (e.g. 0x1410).</summary>
     public string Detail { get; init; } = string.Empty;
 
+    /// <summary>
+    /// For R7: the code that asked for the handle, from Sysmon's CallTrace ("Wow.exe+1a2b3c" or
+    /// "UNKNOWN(address)"); empty if the event has no trace. It is part of <see cref="Summary"/>.
+    /// </summary>
+    public string Caller { get; init; } = string.Empty;
+
     /// <summary>Processes to terminate when <see cref="Action"/> is <see cref="FindingAction.Kill"/>.</summary>
     public IReadOnlyList<KillTarget> KillTargets { get; init; } = [];
 

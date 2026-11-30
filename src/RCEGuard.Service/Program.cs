@@ -40,6 +40,11 @@ if (options.AllowProfile is not null)
     return await ConfigCommand.AllowAsync(options, Console.Out, Console.Error);
 }
 
+if (options.AddClients.Count > 0)
+{
+    return await ConfigCommand.AddClientsAsync(options, Console.Out, Console.Error);
+}
+
 if (options.Release)
 {
     return await ReleaseCommand.RunAsync(options, new WindowsFirewall(), Console.Out, Console.Error);

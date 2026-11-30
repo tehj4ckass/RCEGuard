@@ -133,6 +133,64 @@ public static class ProcessAccessRules
     }
 }
 
+/// <summary>
+/// Reads the CallTrace of a ProcessAccess event (R7): which code asked for the handle. Sysmon lists
+/// the frames innermost first, separated by '|', each as "path+offset" or, for code that does not
+/// belong to any file loaded from disk, "UNKNOWN(address)". The first frames are Windows on the way
+/// to the kernel (ntdll, KERNELBASE, kernel32, under WOW64 also wow64*.dll); the first frame after
+/// them is the caller.
+/// </summary>
+public static class CallTraceRules
+{
+    /// <summary>Key of frames in code that was not loaded from a file.</summary>
+    public const string Unknown = "UNKNOWN";
+
+    private static readonly HashSet<string> WindowsFrames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ntdll.dll", "KERNELBASE.dll", "kernel32.dll", "wow64.dll", "wow64cpu.dll", "wow64win.dll", "wow64base.dll",
+    };
+
+    /// <summary>
+    /// The calling frame, shortened to file name and offset ("Wow.exe+1a2b3c") or kept as
+    /// "UNKNOWN(address)". If every frame is Windows, the outermost one. Empty if there is no trace.
+    /// </summary>
+    public static string Caller(string callTrace)
+    {
+        var frames = callTrace.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (frames.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var caller = frames.FirstOrDefault(frame => !WindowsFrames.Contains(Module(frame))) ?? frames[^1];
+        if (caller.StartsWith(Unknown, StringComparison.OrdinalIgnoreCase))
+        {
+            return caller;
+        }
+
+        var slash = caller.LastIndexOf('\\');
+        return slash < 0 ? caller : caller[(slash + 1)..];
+    }
+
+    /// <summary>The module of a frame without the offset: "Wow.exe", or <see cref="Unknown"/>.</summary>
+    public static string Module(string frame)
+    {
+        if (frame.StartsWith(Unknown, StringComparison.OrdinalIgnoreCase))
+        {
+            return Unknown;
+        }
+
+        var plus = frame.LastIndexOf('+');
+        var path = plus < 0 ? frame : frame[..plus];
+        var slash = path.LastIndexOf('\\');
+        return slash < 0 ? path : path[(slash + 1)..];
+    }
+
+    /// <summary>A module for the user: code outside any file gets a few words of explanation.</summary>
+    public static string Describe(string module) =>
+        string.Equals(module, Unknown, StringComparison.OrdinalIgnoreCase) ? "code not loaded from a file (UNKNOWN)" : module;
+}
+
 /// <summary>Path checks shared by the file and module rules. All comparisons ignore case.</summary>
 public static class PathRules
 {

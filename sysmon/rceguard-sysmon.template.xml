@@ -1,9 +1,11 @@
 <!--
   RCEGuard Sysmon configuration (template).
 
-  scripts/install.ps1 renders this file: {{CLIENT_IMAGE}} becomes the full path of the
-  monitored game client (e.g. D:\Games\Warmane\Wow.exe), {{GAME_DIR}} its folder with a
-  trailing backslash. Do not load the template itself into Sysmon.
+  scripts/install.ps1 renders this file for one or more game clients: a line with the
+  placeholder CLIENT_IMAGE (in double braces) is written once per client, with the full path
+  of that client (e.g. D:\Games\Warmane\Wow.exe); a line with GAME_DIR once per client, with
+  its folder and a trailing backslash. Entries for the same field inside one filter are OR'ed
+  by Sysmon, so every client is matched. Do not load the template itself into Sysmon.
 
   Design rules:
   - Only events caused by the monitored client are recorded. Nothing is logged globally

@@ -50,6 +50,9 @@ public sealed record ServiceOptions
     /// <summary>The address or range to add for <see cref="AllowProfile"/>.</summary>
     public string? AllowAddress { get; init; }
 
+    /// <summary>Clients to add a profile for instead of running the guard; empty: not asked for.</summary>
+    public IReadOnlyList<string> AddClients { get; init; } = [];
+
     /// <summary>
     /// The event log to read. Always the Sysmon log; only tests read another one, because the
     /// Sysmon log needs administrator rights. Not a command line option.
@@ -99,6 +102,11 @@ public sealed record ServiceOptions
                                add an IP address or CIDR range to the allowed addresses of that
                                profile, keep the configuration from before and restart the guard
                                service, then exit; run it in a console started as administrator
+          --add-client <file>  add a profile for that game client (may be given more than once),
+                               unless it has one: in learning mode, and for a client Battle.net
+                               installed also "reportOnly"; profiles that are there stay as they
+                               are. Keeps the configuration from before and restarts the guard
+                               service, then exit; run it in a console started as administrator
           --help               show this text
 
         The live guard writes its log to <data-dir>\guard.log and its findings to <data-dir>\findings.db.
@@ -137,6 +145,9 @@ public sealed record ServiceOptions
                     break;
                 case "--allow" when i + 2 < args.Length:
                     options = options with { AllowProfile = args[++i], AllowAddress = args[++i] };
+                    break;
+                case "--add-client" when i + 1 < args.Length:
+                    options = options with { AddClients = [.. options.AddClients, Path.GetFullPath(args[++i])] };
                     break;
                 case "--check-client":
                     options = options with { CheckClient = true };

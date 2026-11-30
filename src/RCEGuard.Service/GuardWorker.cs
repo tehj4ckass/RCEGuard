@@ -61,6 +61,7 @@ public sealed class GuardWorker : BackgroundService
     private bool learnedSaveFailed;
     private readonly Stopwatch sinceLearnedSave = Stopwatch.StartNew();
     private readonly HashSet<string> learningProfiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> reportOnlyProfiles = new(StringComparer.OrdinalIgnoreCase);
 
     // The clients that are running, by pid, as the Sysmon log told (start and end of a client). They are
     // looked at between events: their processor time (R8) and their connections (what Sysmon did not record).
@@ -189,8 +190,13 @@ public sealed class GuardWorker : BackgroundService
         foreach (var profile in config.Profiles)
         {
             logger.LogInformation(
-                "Watching '{Name}': {Client} ({Count} allowed remote entries, {Hosts} host names)",
-                profile.Name, profile.ClientPath, profile.AllowedRemote.Count, profile.AllowedHostnames.Count);
+                "Watching '{Name}': {Client} ({Count} allowed remote entries, {Hosts} host names{ReportOnly})",
+                profile.Name, profile.ClientPath, profile.AllowedRemote.Count, profile.AllowedHostnames.Count,
+                profile.ReportOnly ? "; report only: this client is never terminated or locked down" : string.Empty);
+            if (profile.ReportOnly)
+            {
+                reportOnlyProfiles.Add(profile.Name);
+            }
         }
 
         logger.LogInformation("Configuration from {Source}; terminating processes is {State}", configSource, killEnabled ? "ON" : "OFF (dry run)");
@@ -842,6 +848,10 @@ public sealed class GuardWorker : BackgroundService
         {
             // Still reported like any finding that terminates: the user must hear of it.
             taken = "not terminated (learning mode)";
+        }
+        else if (finding.Action == FindingAction.Kill && reportOnlyProfiles.Contains(finding.Profile))
+        {
+            taken = "not terminated (report only for this client)";
         }
         else if (finding.Action == FindingAction.Kill)
         {

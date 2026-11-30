@@ -16,10 +16,11 @@ Publish the service (no admin rights needed), then install sensor and service in
 ```
 
 ```powershell
-.\scripts\install.ps1 -ClientPath 'D:\Games\Warmane\Wow.exe' -DownloadSysmon -AcceptSysmonEula
+.\scripts\install.ps1 -DownloadSysmon -AcceptSysmonEula
 ```
 
-`install.ps1` copies the published service to `C:\Program Files\RCEGuard` and registers it as the
+Without `-ClientPath` the script searches for the installed clients and asks which ones to watch
+(see [Several clients](#several-clients)). `install.ps1` copies the published service to `C:\Program Files\RCEGuard` and registers it as the
 Windows service `RCEGuard`:
 
 - it runs as `LocalSystem` and starts with Windows, after Sysmon (it depends on the Sysmon service);
@@ -35,7 +36,41 @@ Windows service `RCEGuard`:
 
 The published service brings its own .NET runtime (about 75 MB), so it does not depend on a
 runtime installed in a user profile. Running `install.ps1` again updates the service and points it
-at another client; `-SkipService` installs only the sensor.
+at the clients chosen then; `-SkipService` installs only the sensor.
+
+## Several clients
+
+Without `-ClientPath`, `install.ps1` searches for installed World of Warcraft clients and asks
+which ones to watch (Enter takes all of them, numbers pick some). `scripts\find-clients.ps1`
+runs the same search without admin rights and without changing anything:
+
+```powershell
+.\scripts\find-clients.ps1
+```
+
+It looks in the folders Battle.net installed the game to (from the uninstall entries in the
+registry) and on every fixed drive down to five folder levels (`-SearchPath` and `-Depth` change
+that), for `Wow.exe`, `Wow-64.exe`, `WowB.exe`, `WowT.exe` and `WowClassic*.exe`. It skips
+`Windows`, `AppData`, recycle bins and links. `-ClientPath` takes several paths as well:
+
+```powershell
+.\scripts\install.ps1 -ClientPath 'D:\Games\Warmane\Wow.exe', 'E:\Games\Other\Wow.exe'
+```
+
+What changes with several clients:
+
+- **Sensor:** one Sysmon configuration covers all of them; every filter lists each client.
+- **Profiles:** each client has its own profile (allowlists, learning mode). A client that is new
+  to an existing configuration gets a profile in learning mode, named after its folder; nothing
+  else in the file changes. A profile is never removed; one for a client the sensor no longer
+  watches sees no events. While some profiles learn and others do not, the tray application shows
+  no single mode; choosing one sets it for all of them.
+- **Battle.net clients** (in a folder like `_retail_`, `_classic_`, `_classic_era_`) are marked
+  `"reportOnly": true`: their findings are reported, but the guard never terminates them or locks
+  them down, because their launcher, crash reporter and Blizzard's own anti-cheat (it opens other
+  programs, see R7) would set off the rules. `-BlockChildProcesses` leaves them out as well.
+- **`-BlockChildProcesses`** applies to every other chosen client; `uninstall.ps1` puts the setting
+  back for each of them.
 
 Stopping the Sysmon service also stops RCEGuard, because the guard depends on it.
 

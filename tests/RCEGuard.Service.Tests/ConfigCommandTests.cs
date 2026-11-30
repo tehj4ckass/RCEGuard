@@ -167,6 +167,32 @@ public sealed class ConfigCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Clients_without_a_profile_are_added_learning_and_a_battle_net_one_only_reports()
+    {
+        WriteConfig(profile: """, "allowedRemote": ["203.0.113.7"] """);
+        const string Retail = @"C:\Program Files (x86)\World of Warcraft\_retail_\Wow.exe";
+        var options = ServiceOptions.Parse(["--data-dir", folder, "--add-client", Client, "--add-client", Retail], out var parseError)!;
+        Assert.Empty(parseError);
+
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var exitCode = await ConfigCommand.AddClientsAsync(options, output, error, Restarted);
+
+        Assert.Equal((0, string.Empty), (exitCode, error.ToString()));
+        Assert.Contains($"'Retail': {Retail} (Battle.net client; learning, report only: never terminated)", output.ToString());
+        Assert.Equal(["Test", "Retail"], Config.Profiles.Select(profile => profile.Name));
+        Assert.Equal(["203.0.113.7"], Config.Profiles[0].AllowedRemote);
+        Assert.False(Config.Profiles[0].Learning);
+        Assert.Equal((true, true), (Config.Profiles[1].Learning, Config.Profiles[1].ReportOnly));
+        Assert.Equal(1, restarts);
+
+        var again = await ConfigCommand.AddClientsAsync(options, output, error, Restarted);
+        Assert.Equal(0, again);
+        Assert.Contains("Every client has a profile already. Nothing was changed.", output.ToString());
+        Assert.Equal(1, restarts);
+    }
+
+    [Fact]
     public void A_change_is_reported_to_ntfy_if_a_topic_is_configured()
     {
         WriteConfig(top: """ "notify": { "ntfy": { "url": "https://ntfy.example.org/my-topic" } }, """);

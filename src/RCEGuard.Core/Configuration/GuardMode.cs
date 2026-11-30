@@ -96,16 +96,86 @@ public static class GuardConfigEditor
         TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
     };
 
-    /// <summary>The configuration <c>install.ps1</c> stands for when there is no file: one profile for one client.</summary>
+    /// <summary>The configuration <c>install.ps1</c> stands for when there is no file: one profile per client.</summary>
     public static string ForProfiles(IEnumerable<ClientProfile> profiles)
     {
         var list = new JsonArray();
         foreach (var profile in profiles)
         {
-            list.Add(new JsonObject { ["name"] = profile.Name, ["clientPath"] = profile.ClientPath });
+            list.Add(NewProfile(profile));
         }
 
         return Finish(new JsonObject { ["profiles"] = list });
+    }
+
+    /// <summary>
+    /// Adds a profile for every client that has none yet; profiles that are there stay as they are.
+    /// A new profile starts in learning mode, because nothing is known yet about the servers the
+    /// client talks to: without it every connection would be an alert. A client Battle.net installed
+    /// also gets "reportOnly": its own helpers would otherwise be terminated.
+    /// </summary>
+    /// <param name="json">Text of the configuration.</param>
+    /// <param name="clientPaths">Full paths of the clients.</param>
+    /// <param name="added">The profiles that were added; empty if every client had one already (the text is then returned unchanged).</param>
+    public static string AddClients(string json, IEnumerable<string> clientPaths, out IReadOnlyList<ClientProfile> added)
+    {
+        var root = Read(json);
+        var existing = Profiles(root).ToList();
+        var paths = new HashSet<string>(existing.Select(profile => Text(profile, "clientPath")), StringComparer.OrdinalIgnoreCase);
+        var names = existing.Select(profile => Text(profile, "name")).ToList();
+        var list = new List<ClientProfile>();
+        foreach (var path in clientPaths.Select(path => path.Trim()))
+        {
+            if (path.Length == 0 || !paths.Add(path))
+            {
+                continue;
+            }
+
+            var profile = new ClientProfile
+            {
+                Name = ClientKinds.ProfileName(path, names),
+                ClientPath = path,
+                Learning = true,
+                ReportOnly = ClientKinds.IsBattleNet(path),
+            };
+            names.Add(profile.Name);
+            list.Add(profile);
+        }
+
+        added = list;
+        if (list.Count == 0)
+        {
+            return json;
+        }
+
+        if (Get(root, "profiles") is not JsonArray array)
+        {
+            array = [];
+            Set(root, "profiles", array);
+        }
+
+        foreach (var profile in list)
+        {
+            array.Add(NewProfile(profile));
+        }
+
+        return Finish(root);
+    }
+
+    private static JsonObject NewProfile(ClientProfile profile)
+    {
+        var entry = new JsonObject { ["name"] = profile.Name, ["clientPath"] = profile.ClientPath };
+        if (profile.Learning)
+        {
+            entry["learning"] = true;
+        }
+
+        if (profile.ReportOnly)
+        {
+            entry["reportOnly"] = true;
+        }
+
+        return entry;
     }
 
     /// <summary>Sets the mode: "killEnabled" at the top and "learning" on every profile.</summary>

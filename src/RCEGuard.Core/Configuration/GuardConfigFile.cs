@@ -41,25 +41,51 @@ public static class GuardConfigFile
                 $"Neither '{configPath}' nor '{statePath}' exists. Run scripts\\install.ps1 first.");
         }
 
-        string? clientPath;
+        var clientPaths = new List<string>();
         try
         {
             using var state = JsonDocument.Parse(File.ReadAllText(statePath));
-            clientPath = state.RootElement.TryGetProperty("clientPath", out var value) ? value.GetString() : null;
+            // "clientPaths" since the sensor watches several clients; "clientPath" alone from before, or the first of them.
+            if (state.RootElement.TryGetProperty("clientPaths", out var list) && list.ValueKind == JsonValueKind.Array)
+            {
+                clientPaths.AddRange(list.EnumerateArray().Select(item => item.GetString() ?? string.Empty).Where(path => path.Length > 0));
+            }
+
+            if (clientPaths.Count == 0 && state.RootElement.TryGetProperty("clientPath", out var value) && value.GetString() is { Length: > 0 } single)
+            {
+                clientPaths.Add(single);
+            }
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            throw new FormatException($"'{statePath}' is not valid JSON: {ex.Message}", ex);
+            throw new FormatException($"'{statePath}' is not valid: {ex.Message}", ex);
         }
 
-        if (string.IsNullOrWhiteSpace(clientPath))
+        if (clientPaths.Count == 0)
         {
             throw new FormatException($"'{statePath}' has no clientPath.");
         }
 
         source = statePath;
-        var config = new GuardConfig { Profiles = [new ClientProfile { Name = "Default", ClientPath = clientPath }] };
+        return new GuardConfig { Profiles = FallbackProfiles(clientPaths) };
+    }
+
+    /// <summary>
+    /// The profiles for clients that have no configuration file: one per client, with an empty
+    /// allowlist. A single client is "Default" (as before there could be several); a Battle.net
+    /// client only reports.
+    /// </summary>
+    public static IReadOnlyList<ClientProfile> FallbackProfiles(IReadOnlyList<string> clientPaths)
+    {
+        var profiles = new List<ClientProfile>();
+        foreach (var path in clientPaths.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var name = clientPaths.Count == 1 ? "Default" : ClientKinds.ProfileName(path, profiles.Select(profile => profile.Name));
+            profiles.Add(new ClientProfile { Name = name, ClientPath = path, ReportOnly = ClientKinds.IsBattleNet(path) });
+        }
+
+        var config = new GuardConfig { Profiles = profiles };
         GuardConfigJson.Validate(config);
-        return config;
+        return profiles;
     }
 }

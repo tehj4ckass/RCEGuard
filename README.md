@@ -171,17 +171,20 @@ cd RCEGuard
 ```
 
 **2. Install in learning mode.** Close the game. Then, in a PowerShell **started as
-administrator**, with the path of your client:
+administrator**:
 
 ```powershell
-.\scripts\install.ps1 -ClientPath 'D:\Games\Warmane\Wow.exe' -Learning -DownloadSysmon -AcceptSysmonEula
+.\scripts\install.ps1 -Learning -DownloadSysmon -AcceptSysmonEula
 ```
 
-This downloads Sysmon from Microsoft (with `-AcceptSysmonEula` you accept the Sysinternals
-licence), loads the sensor configuration, installs the service and the tray application, and writes a
-configuration with this client as the only profile, in learning mode. If Sysmon is already
-installed with rules of your own, the script stops instead of replacing them; see
-[docs/INSTALL.md](docs/INSTALL.md).
+The script searches the machine for World of Warcraft clients (private-server clients and the
+ones Battle.net installed), lists them and asks which to watch; `-ClientPath` names them
+instead. It downloads Sysmon from Microsoft (with `-AcceptSysmonEula` you accept the
+Sysinternals licence), loads the sensor configuration for the chosen clients, installs the
+service and the tray application, and writes a configuration with a profile per client, in
+learning mode. `.\scripts\find-clients.ps1` shows what the search finds without installing
+anything. If Sysmon is already installed with rules of your own, the script stops instead of
+replacing them; see [docs/INSTALL.md](docs/INSTALL.md).
 
 **3. Play as usual.** The shield next to the clock is blue with a ring: the client is watched,
 **nothing is terminated or blocked**. Nobody knows your server yet, so the guard collects where
@@ -232,7 +235,8 @@ change it. The service reads it when it starts, so restart the service after an 
       "allowedProcessAccess": ["C:\\Windows\\explorer.exe"],
       "killOnUnknownRemote": false,
       "firewall": false,
-      "learning": false
+      "learning": false,
+      "reportOnly": false
     }
   ]
 }
@@ -257,9 +261,12 @@ Everything except `name` and `clientPath` is optional; the values shown are the 
 | `profiles[].killOnUnknownRemote` | `false` | terminate the client on a connection to an address that is not allowed, instead of only alerting |
 | `profiles[].firewall` | `false` | keep a block rule in Windows Firewall for everything that is not allowed |
 | `profiles[].learning` | `false` | learning mode: collect instead of judge; **the client is not protected while it is on** |
+| `profiles[].reportOnly` | `false` | judge and report as usual, but never terminate this client or lock it down, whatever the mode; set for clients Battle.net installed, whose launcher, crash reporter and anti-cheat would set off rules |
 
-Without a configuration file the client the sensor was installed for is the only profile, with
-an empty allowlist: every connection of the client is then an R2 alert.
+Without a configuration file every client the sensor was installed for gets a profile with an
+empty allowlist (one client: "Default"): every connection is then an R2 alert. With a file,
+`install.ps1` keeps everything in it and only adds a profile, in learning mode, for each chosen
+client that has none (`RCEGuard.Service.exe --add-client <file>` does the same by hand).
 
 Two things can be changed without opening the file, from the tray application or in a console
 started as administrator. Both keep the file from before as `appsettings.json.bak` and restart
@@ -392,7 +399,8 @@ dotnet publish src\RCEGuard.FakeWow -c Release -o C:\RCEGuardTest
 | Script | What it does | Needs |
 | :--- | :--- | :--- |
 | `scripts\install.ps1`, `uninstall.ps1` | install and remove sensor, service and tray application | admin |
-| `scripts\render-config.ps1` | renders the Sysmon configuration for one client, to look at it | – |
+| `scripts\render-config.ps1` | renders the Sysmon configuration for one or more clients, to look at it | – |
+| `scripts\find-clients.ps1` | lists the World of Warcraft clients installed on the machine | – |
 | `scripts\show-events.ps1` | prints or saves recorded Sysmon events | admin |
 | `scripts\acceptance-test.ps1` | simulator scenarios against the running guard | admin |
 | `scripts\install-test.ps1` | installs with a service that cannot start, uninstalls, looks for leftovers | admin (`-ListOnly`: none) |

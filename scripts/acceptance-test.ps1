@@ -171,7 +171,9 @@ else {
         if (Test-Path -LiteralPath $statePath) {
             $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
             $serviceThere = $null -ne (Get-Service -Name $state.sysmonServiceName -ErrorAction SilentlyContinue)
-            $sensorReady = $serviceThere -and [string]::Equals($state.clientPath, $client, [StringComparison]::OrdinalIgnoreCase)
+            # The sensor may watch several clients; it is ready if the simulator is one of them.
+            $watched = @($(if ($state.PSObject.Properties['clientPaths']) { $state.clientPaths } else { $state.clientPath }))
+            $sensorReady = $serviceThere -and @($watched | Where-Object { [string]::Equals([string] $_, $client, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
         }
         if (-not $sensorReady) {
             Write-Host "Installing the sensor for '$client' ..."

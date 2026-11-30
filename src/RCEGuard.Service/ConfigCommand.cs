@@ -105,6 +105,28 @@ internal static class ConfigCommand
         });
     }
 
+    /// <summary>Adds a profile for every client that has none. Returns the exit code of the process.</summary>
+    public static Task<int> AddClientsAsync(
+        ServiceOptions options, TextWriter output, TextWriter error, Func<RestartResult>? restart = null, HttpMessageHandler? handler = null)
+    {
+        return ApplyAsync(options, output, error, restart, handler, json =>
+        {
+            var edited = GuardConfigEditor.AddClients(json, options.AddClients, out var added);
+            if (added.Count == 0)
+            {
+                return new Change(json, false, "Every client has a profile already. Nothing was changed.");
+            }
+
+            var lines = added.Select(profile =>
+                $"  '{profile.Name}': {profile.ClientPath} ({ClientKinds.Describe(profile.ClientPath)}; learning{(profile.ReportOnly ? ", report only: never terminated" : string.Empty)})");
+            return new Change(
+                edited,
+                true,
+                $"Profiles added:{Environment.NewLine}{string.Join(Environment.NewLine, lines)}{Environment.NewLine}"
+                + "A new profile learns: its connections are noted, not judged, until \"learning\" is set to false for it.");
+        });
+    }
+
     private static async Task<int> ApplyAsync(
         ServiceOptions options, TextWriter output, TextWriter error, Func<RestartResult>? restart, HttpMessageHandler? handler, Func<string, Change> edit)
     {

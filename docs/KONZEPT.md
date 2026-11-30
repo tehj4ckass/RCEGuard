@@ -1628,3 +1628,67 @@ und benutzerfreundlich ist.
 - *Am Rand:* Ein vorhandener Dienst-Test scheiterte einmal beim Aufräumen an einer noch geöffneten `findings.db`
   (in drei weiteren Läufen nicht). Vermutung, nicht belegt: Die Testklassen laufen nebeneinander und leeren alle den
   Verbindungspool von SQLite. Das Löschen des Testordners wird jetzt kurz wiederholt (`TestFolder.Delete`).
+
+## 23. R7 nennt, wer das Handle angefordert hat (30.11.2026)
+
+Anlass: Ein Scan beim Start (39 Programme, `0x10`/`0x1410`) warf die Frage auf, ob er von Warden kommt oder vom
+Client selbst. Sysmon schreibt zu jedem ProcessAccess das Feld `CallTrace` (Aufrufkette, innerster Rahmen zuerst);
+RCEGuard hat es bisher nicht gelesen.
+
+- *Aufrufer (`CallTraceRules` im Kern):* der erste Rahmen nach den Windows-Bibliotheken auf dem Weg zum Kernel
+  (`ntdll`, `KERNELBASE`, `kernel32`, unter WOW64 auch `wow64*.dll`), gekürzt auf Dateiname und Offset
+  (`Wow.exe+3c1a2`) oder unverändert `UNKNOWN(Adresse)` für Code, der zu keiner von der Platte geladenen Datei
+  gehört. Sind alle Rahmen Windows, gilt der äußerste.
+- *Im Befund:* `Finding.Caller` und am Ende der Zusammenfassung „called from …“. Ein gebündelter Scan zählt die
+  Aufrufer je Modul, nicht je Rahmen (die Offsets unterscheiden sich): „called from code not loaded from a file
+  (UNKNOWN) 91x“. Keine neue Spalte in `findings.db`: Die Zusammenfassung wird dort schon gespeichert.
+- *Lesart, mit Vorbehalt:* `UNKNOWN` beim echten Client (32-Bit, ohne JIT) heißt nachgeladener Code im Speicher,
+  passend zum Warden-Modul, das der Server schickt; ebenso aber zu entpacktem oder eingeschleustem Code. Beim
+  Simulator steht immer `UNKNOWN`, weil .NET seinen Code zur Laufzeit erzeugt. `Wow.exe` oder eine DLL im
+  Spielordner hieße: der Client selbst oder ein Zusatz des Servers. Eine Bewertung hängt am Aufrufer nicht;
+  Schweregrad und Aktion bleiben, wie sie waren.
+- *Geprüft:* Kern 314, Dienst 129, Tray 41 Tests grün (neu: Aufrufer aus der aufgezeichneten Kette, unter WOW64,
+  nur Windows-Rahmen, leer; Zählung im gebündelten Scan).
+- *Nicht geprüft:* am installierten Dienst und mit dem echten Client. Den neuen Stand bekommt der Dienst mit dem
+  nächsten Lauf von `install.ps1`.
+
+## 24. Alle installierten Clients überwachen (30.11.2026)
+
+Auftrag des Inhabers: Alle installierten WoW-Versionen sollen von der Prüfung umfasst werden.
+Entschieden (30.11.2026): Clients werden gesucht und vom Inhaber ausgewählt (nicht still alle);
+Battle.net-Clients gehören dazu; jeder Client bekommt ein eigenes Profil.
+
+- *Suche (`ClientSearchTools.ps1`, `find-clients.ps1`, ohne Admin-Rechte):* Installationsorte von Battle.net
+  aus den Uninstall-Einträgen der Registry, dazu alle festen Laufwerke bis fünf Ordnerebenen tief (`-SearchPath`,
+  `-Depth`). Gesucht wird nach `Wow.exe`, `Wow-64.exe`, `WowB.exe`, `WowT.exe`, `WowClassic*.exe`; übersprungen werden
+  `Windows`, `AppData`, Papierkörbe und Verknüpfungen (Reparse Points). Gelesen werden nur Ordnerlisten und die
+  Versionsangabe der Datei. Auf dem Rechner des Inhabers: fünf Treffer in 37 s (Simulator, drei 3.3.5a-Clients,
+  ein Battle.net-Client).
+- *`install.ps1`:* `-ClientPath` nimmt mehrere Pfade; ohne ihn sucht das Skript, listet die Treffer (bisher
+  überwachte markiert, auch wenn die Suche sie nicht erreicht) und fragt nach Nummern (Enter: alle). Das passiert,
+  bevor etwas am Rechner geändert wird. `install-state.json` führt `clientPaths` (und weiter `clientPath` mit dem
+  ersten, für ältere Leser).
+- *Sysmon:* eine Konfiguration für alle; `render-config.ps1` schreibt jede Zeile mit einem Platzhalter je Client
+  (gleiche Feldnamen in einem Filter verknüpft Sysmon mit ODER). Für zwei Clients mit `Sysmon64.exe -i` geprüft:
+  „Configuration file validated.“
+- *Profile:* Ohne `appsettings.json` macht der Dienst selbst ein Profil je Client (einer: weiterhin „Default“).
+  Mit Datei ändert `install.ps1` sie nicht selbst, sondern ruft `RCEGuard.Service.exe --add-client` auf: Der
+  Befehl ergänzt nur Profile für Clients ohne eines, behält alles andere (wie `--allow`, mit `.bak`, Neustart und
+  ntfy-Meldung). Ein neues Profil lernt, weil seine Server unbekannt sind; sonst wäre jede Verbindung ein Alarm.
+  *Abweichung:* Bisher galt „eine vorhandene Konfiguration ändert `install.ps1` nie“. Jetzt wird sie ergänzt,
+  nicht geändert; ein Profil wird nie entfernt.
+- *Battle.net (`reportOnly`, neu je Profil):* erkannt am Ordner `_…_` über der Programmdatei (`_retail_`,
+  `_classic_`, `_classic_era_`, `_ptr_`). Für sie wird gemeldet wie sonst, aber nie beendet und nie abgeriegelt,
+  unabhängig vom Modus; `--set-mode` lässt die Einstellung stehen. Grund: Launcher, Crash-Reporter und Blizzards
+  eigener Anti-Cheat würden R1 und R7 auslösen; ein Beenden träfe das offizielle Spiel. `-BlockChildProcesses`
+  lässt sie aus.
+- *Exploit Protection:* `install-state.json` führt `childProcessBlocks` (Pfad, Wert vorher, Eintrag vorher) je
+  Client; ältere Dateien mit den Einzelfeldern werden weiter gelesen. `uninstall.ps1` setzt jeden Eintrag zurück.
+- *Grenzen:* Profile gemischt (einige lernen) ergeben keinen der drei Modi; die Tray-App zeigt dann keinen an,
+  die Wahl eines Modus setzt ihn für alle. Der Abgleich der Client-Datei (`patch-client.ps1`) bleibt auf 3.3.5a
+  zugeschnitten; `install.ps1` sieht sich jede Datei nur an.
+- *Geprüft:* Kern 333, Dienst 131, Tray 41 Tests grün (neu: Erkennen, Namen, Hinzufügen, Rückfall ohne Datei,
+  `reportOnly` über den Moduswechsel, `--add-client`, kein Beenden und keine Abriegelung bei `reportOnly` in der
+  Wächterschleife). Skripte unter PowerShell 7 und 5.1 ohne Syntaxfehler; Suche echt auf diesem Rechner.
+- *Nicht geprüft:* `install.ps1` und `uninstall.ps1` als Administrator mit mehreren Clients (Auswahl, Profile,
+  Exploit Protection für mehrere), ein Battle.net-Client im Betrieb (welche Befunde er auslöst).

@@ -10,7 +10,8 @@
     registrations of the service as a source of the Windows Application log.
     Then uses C:\ProgramData\RCEGuard\install-state.json written by install.ps1:
       - If install.ps1 -BlockChildProcesses turned on the Exploit Protection setting "Do not
-        allow child processes" for the client, the setting is put back to what it was before.
+        allow child processes" for clients, the setting is put back to what it was before, for
+        each of them.
       - Sysmon is uninstalled only if RCEGuard installed it. What Sysmon leaves behind then goes
         too, if the installation brought it: the file of its event log (everything it recorded)
         and the note in the registry that the Sysinternals licence was accepted.
@@ -92,11 +93,11 @@ if (-not (Test-Path -LiteralPath $statePath)) {
 
 $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
 
-# Exploit Protection: back to what it was before install.ps1 -BlockChildProcesses.
-$blockPath = [string] (Get-StateValue $state 'childProcessBlockPath' '')
-if ($blockPath) {
-    $blockBefore = [string] (Get-StateValue $state 'childProcessBlockBefore' 'NOTSET')
-    $blockEntryBefore = [bool] (Get-StateValue $state 'childProcessBlockEntryBefore' $false)
+# Exploit Protection: back to what it was before install.ps1 -BlockChildProcesses, for every client it was turned on for.
+foreach ($blockEntry in @(Get-ChildProcessBlockList $state)) {
+    $blockPath = $blockEntry.Path
+    $blockBefore = $blockEntry.Before
+    $blockEntryBefore = $blockEntry.EntryBefore
     try {
         # Not again if an earlier run of this script, one that stopped later on, has done it already.
         if ((Get-ChildProcessBlock $blockPath) -eq 'ON' -or (-not $blockEntryBefore -and (Test-ExploitProtectionEntry $blockPath))) {

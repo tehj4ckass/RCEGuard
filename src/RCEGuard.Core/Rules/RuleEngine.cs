@@ -556,6 +556,18 @@ public sealed class RuleEngine
                 Severity.Info, FindingAction.Log,
                 $"The game client opened another program ({access}): {target}"),
         };
+
+        // Which code asked: the client's own, a DLL, or code that was never loaded from a file
+        // (an anti-cheat module the server sends, or something unpacked or injected).
+        var caller = CallTraceRules.Caller(e.Get("CallTrace"));
+        if (caller.Length > 0)
+        {
+            var module = CallTraceRules.Module(caller);
+            summary += module == CallTraceRules.Unknown
+                ? $"; called from code not loaded from a file ({caller})"
+                : $"; called from {caller}";
+        }
+
         return
         [
             new Finding
@@ -569,6 +581,7 @@ public sealed class RuleEngine
                 ProcessId = e.GetInt("SourceProcessId"),
                 Target = target,
                 Detail = access,
+                Caller = caller,
                 Time = e.TimeCreated,
                 RecordId = e.RecordId,
             },

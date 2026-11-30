@@ -102,6 +102,7 @@ public sealed class ScanBundler
         private readonly List<string> programs = [];
         private readonly HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> rights = [];
+        private readonly Dictionary<string, int> callers = new(StringComparer.OrdinalIgnoreCase);
         private bool readsMemory;
         private int accesses;
         private long lastRecord;
@@ -151,6 +152,13 @@ public sealed class ScanBundler
             }
 
             readsMemory |= ProcessAccessRules.Classify(finding.Detail) == ProcessAccessKind.ReadsMemory;
+
+            // Counted per module, not per frame: the offsets differ, the module is what tells who scanned.
+            if (finding.Caller.Length > 0)
+            {
+                var module = CallTraceRules.Module(finding.Caller);
+                callers[module] = callers.GetValueOrDefault(module) + 1;
+            }
         }
 
         public Finding ToFinding()
@@ -173,7 +181,7 @@ public sealed class ScanBundler
 
             var summary = string.Create(
                 CultureInfo.InvariantCulture,
-                $"The game client opened {which} {what} ({string.Join(", ", rights)}; {accesses} accesses within {seconds} s): {string.Join(", ", names)}{(more > 0 ? $" and {more} more" : string.Empty)}");
+                $"The game client opened {which} {what} ({string.Join(", ", rights)}; {accesses} accesses within {seconds} s): {string.Join(", ", names)}{(more > 0 ? $" and {more} more" : string.Empty)}{CalledFrom()}");
             return first with
             {
                 Severity = readsMemory ? Severity.Medium : Severity.Info,
@@ -182,6 +190,22 @@ public sealed class ScanBundler
                 Detail = string.Join(", ", rights),
                 RecordId = lastRecord,
             };
+        }
+
+        private string CalledFrom()
+        {
+            if (callers.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var parts = callers
+                .OrderByDescending(pair => pair.Value)
+                .ThenBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Take(4)
+                .Select(pair => string.Create(CultureInfo.InvariantCulture, $"{CallTraceRules.Describe(pair.Key)} {pair.Value}x"));
+            var rest = callers.Count > 4 ? $" and {callers.Count - 4} more" : string.Empty;
+            return $"; called from {string.Join(", ", parts)}{rest}";
         }
 
         private static string FileName(string path)

@@ -92,6 +92,23 @@ public sealed class LearningModeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_client_that_only_reports_is_not_terminated_or_locked_down_but_judged_as_usual()
+    {
+        WriteConfig(""", "reportOnly": true, "allowedRemote": ["198.51.100.0/24"] """);
+
+        var lines = await RunAsync(
+            Worker(ConnectXml("203.0.113.9"), LockdownTests.ChildProcessEventXml),
+            logged => logged.Any(line => line.Contains("R1 CRITICAL")));
+
+        Assert.DoesNotContain(lines, line => line.Contains("cannot run"));
+        Assert.Contains(lines, line => line.Contains("Watching 'Test'") && line.Contains("report only: this client is never terminated or locked down"));
+        Assert.Contains(lines, line => line.Contains("R1 CRITICAL") && line.Contains("not terminated (report only for this client)"));
+        Assert.Contains(lines, line => line.Contains("R2 CRITICAL"));
+        Assert.DoesNotContain(lines, line => line.Contains("locked down:") || line.Contains("would lock down"));
+        Assert.Empty(new LockdownFile(Path.Combine(folder, LockdownFile.FileName)).Load(out _));
+    }
+
+    [Fact]
     public async Task While_learning_nothing_is_terminated_locked_down_or_blocked_and_the_notes_are_saved()
     {
         WriteConfig(""", "learning": true, "firewall": true, "allowedRemote": ["198.51.100.0/24"] """);

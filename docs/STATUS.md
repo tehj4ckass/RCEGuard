@@ -100,3 +100,21 @@ looked at again") and 8 seconds later listed the connection of that client that 
 the connection table; it was on the allowlist, so there was no finding. That is the restart
 with a running client that had not been run before. **Still open:** a whole session in
 "Protect", "Allow this address ...", the menu of the icon.
+
+**Added on 2026-11-30:** R7 findings say which code asked for the handle, from the `CallTrace`
+Sysmon records: the first frame after the Windows libraries, e.g. `Wow.exe+3c1a2`, or
+`UNKNOWN(address)` for code that was not loaded from a file. A bundled scan counts the callers
+per module ("called from code not loaded from a file (UNKNOWN) 91x"). Severity and action do
+not depend on it. Tested with unit tests and the recorded R7 events. **Not yet seen:** on the
+installed service and for the scan of the real client. Decisions: [KONZEPT.md](KONZEPT.md) section 23
+
+**Added on 2026-11-30, several clients:** `install.ps1` without `-ClientPath` searches the
+machine for World of Warcraft clients (`scripts\find-clients.ps1` does the same without
+installing anything) and asks which to watch; `-ClientPath` takes several paths. One Sysmon
+configuration covers all chosen clients, each gets its own profile (new ones in learning mode,
+added with `RCEGuard.Service.exe --add-client` without changing the rest of the file), and clients
+Battle.net installed get `"reportOnly": true`: reported on, never terminated or locked down.
+Tested with unit tests, the rendered configuration for two clients was validated by Sysmon, and
+the search found five clients on the development machine. **Not yet run:** `install.ps1` and
+`uninstall.ps1` as administrator with several clients, and a Battle.net client in operation.
+Decisions: [KONZEPT.md](KONZEPT.md) section 24

@@ -1,23 +1,36 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Installs RCEGuard: the Sysmon sensor for one game client and the guard service that reacts to it.
+    Installs RCEGuard: the Sysmon sensor for the game clients and the guard service that reacts to it.
 
 .DESCRIPTION
     The script
-      1. creates C:\ProgramData\RCEGuard, writable by administrators only,
-      2. renders the Sysmon configuration for the given client,
-      3. installs Sysmon with it, or loads it into a Sysmon that RCEGuard installed earlier,
-      4. with -BlockChildProcesses: tells Windows Exploit Protection that the client may not
-         start other programs,
-      5. copies the published guard service to C:\Program Files\RCEGuard and registers it as the
+      1. finds the game clients: the ones given with -ClientPath, or, without it, it searches
+         the machine for installed World of Warcraft clients (scripts\find-clients.ps1 does the
+         same without installing anything) and asks which of them to watch,
+      2. creates C:\ProgramData\RCEGuard, writable by administrators only,
+      3. renders the Sysmon configuration for these clients,
+      4. installs Sysmon with it, or loads it into a Sysmon that RCEGuard installed earlier,
+      5. with -BlockChildProcesses: tells Windows Exploit Protection that the clients may not
+         start other programs (not for clients Battle.net installed),
+      6. gives every client a profile in the configuration of the guard (see -Learning),
+      7. copies the published guard service to C:\Program Files\RCEGuard and registers it as the
          Windows service 'RCEGuard': LocalSystem, automatic start, depends on Sysmon, restarted by
          Windows after a failure. Publish the service first with '.\build.ps1 -Publish'.
-      6. copies the published tray application to C:\Program Files\RCEGuard Tray, lets Windows
+      8. copies the published tray application to C:\Program Files\RCEGuard Tray, lets Windows
          start it for every user at sign-in, and starts it now.
 
-    Running the script again points the sensor at another client and updates the service.
-    -SkipService installs only the sensor.
+    Running the script again points the sensor at the clients chosen then and updates the
+    service. -SkipService installs only the sensor.
+
+    Profiles: without a configuration file the guard makes one profile per client itself. If
+    there is a file (allowlists, notifications), the script keeps everything in it and only adds
+    a profile for each client that has none, through 'RCEGuard.Service.exe --add-client'. A new
+    profile starts in learning mode, because nothing is known yet about the servers that client
+    talks to. A client Battle.net installed (in a folder like _retail_ or _classic_) also gets
+    "reportOnly": it is watched and reported on, but never terminated, because its own launcher,
+    crash reporter and anti-cheat would set off the rules. A profile is never removed by this
+    script; one for a client the sensor no longer watches simply sees no events.
 
     Sysmon has one configuration per machine. If a Sysmon that RCEGuard did not install is
     already present, the script stops, because loading this configuration would replace the
@@ -34,6 +47,13 @@
     -DownloadSysmon. Installing Sysmon requires accepting the Sysinternals licence terms
     (https://learn.microsoft.com/sysinternals/license-terms); confirm that with
     -AcceptSysmonEula.
+
+.PARAMETER ClientPath
+    Full paths of the game clients to watch. Without it the script searches the machine and asks.
+
+.PARAMETER SearchPath
+    Without -ClientPath: folders to search instead of all fixed drives (the folders Battle.net
+    installed the game to are searched anyway).
 
 .PARAMETER ServicePath
     Folder with the published service; default is artifacts\service of this repository.
@@ -59,14 +79,22 @@
     Takes back what -BlockChildProcesses did: the setting goes back to what it was before.
 
 .PARAMETER Learning
-    For the first sessions with a client: writes a configuration (appsettings.json in the data
-    folder) with this client as the only profile, in learning mode. RCEGuard then watches the
-    client and notes what it does, but terminates and blocks nothing; see "Learning mode" in the
-    README. Only if there is no configuration yet: an existing one is never changed by this
-    script. Learning mode is turned off again by hand, in that file.
+    For the first sessions: writes a configuration (appsettings.json in the data folder) with a
+    profile per client, all in learning mode. RCEGuard then watches the clients and notes what
+    they do, but terminates and blocks nothing; see "Learning mode" in the README. Only if there
+    is no configuration yet (clients added to an existing one learn anyway). Learning mode is
+    turned off again in that file or with the mode in the tray application.
+
+.EXAMPLE
+    .\install.ps1 -DownloadSysmon -AcceptSysmonEula
+    Searches the machine for game clients, asks which to watch, and installs everything.
 
 .EXAMPLE
     .\install.ps1 -ClientPath 'D:\Games\Warmane\Wow.exe' -DownloadSysmon -AcceptSysmonEula
+
+.EXAMPLE
+    .\install.ps1 -ClientPath 'D:\Games\Warmane\Wow.exe', 'C:\Program Files (x86)\World of Warcraft\_retail_\Wow.exe'
+    Watches two clients; the second only reports (Battle.net).
 
 .EXAMPLE
     .\install.ps1 -ClientPath 'C:\RCEGuardTest\Wow.exe'
@@ -78,7 +106,8 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string] $ClientPath,
+    [string[]] $ClientPath,
+    [string[]] $SearchPath,
     [string] $SysmonPath,
     [switch] $DownloadSysmon,
     [switch] $AcceptSysmonEula,
@@ -105,6 +134,7 @@ $sysmonUrl = 'https://download.sysinternals.com/files/Sysmon.zip'
 . (Join-Path $PSScriptRoot 'GuardServiceTools.ps1')
 . (Join-Path $PSScriptRoot 'ExploitProtectionTools.ps1')
 . (Join-Path $PSScriptRoot 'TrayTools.ps1')
+. (Join-Path $PSScriptRoot 'ClientSearchTools.ps1')
 
 # Check this before anything on the machine is changed.
 if ($null -eq (Get-InstalledSysmon)) {
@@ -146,6 +176,43 @@ if (-not $SkipTray) {
     }
 }
 
+# --- Which clients: given, or searched for and chosen. Before anything on the machine is changed. ---
+$previousState = if (Test-Path -LiteralPath $statePath) { Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json } else { $null }
+$watchedBefore = @()
+if ($null -ne $previousState) {
+    $watchedBefore = @(@(Get-StateValue $previousState 'clientPaths' @()) | ForEach-Object { [string] $_ } | Where-Object { $_ })
+    if ($watchedBefore.Count -eq 0 -and [string] (Get-StateValue $previousState 'clientPath' '')) {
+        $watchedBefore = @([string] $previousState.clientPath)
+    }
+}
+if ($ClientPath) {
+    $clients = @($ClientPath | ForEach-Object { [IO.Path]::GetFullPath($_) })
+}
+else {
+    $found = @(Find-GameClients -SearchPath $SearchPath)
+    # Clients watched so far that the search did not reach are offered as well.
+    foreach ($path in $watchedBefore) {
+        if ((Test-Path -LiteralPath $path -PathType Leaf) -and @($found | Where-Object { [string]::Equals($_.Path, $path, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) {
+            $found += [pscustomobject]@{ Path = $path; Kind = $(if (Test-BattleNetClient $path) { 'Battle.net' } else { 'standalone' }); Version = ''; Folder = Split-Path -Parent $path }
+        }
+    }
+    if ($found.Count -eq 0) {
+        throw 'No game client found. Name the clients with -ClientPath, or search other folders with -SearchPath.'
+    }
+    $clients = @(Select-GameClients $found $watchedBefore)
+    if ($clients.Count -eq 0) {
+        throw 'No client was chosen. Nothing was changed.'
+    }
+}
+$unique = @()
+foreach ($path in $clients) {
+    if (@($unique | Where-Object { [string]::Equals($_, $path, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) { $unique += $path }
+}
+$clients = $unique
+foreach ($path in $clients) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Client not found: '$path'." }
+}
+
 function Assert-MicrosoftSigned([string] $path) {
     $signature = Get-AuthenticodeSignature -LiteralPath $path
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
@@ -168,7 +235,7 @@ $state = if (Test-Path -LiteralPath $statePath) {
 }
 
 # --- 2. Render the configuration ---------------------------------------------------------------
-& (Join-Path $PSScriptRoot 'render-config.ps1') -ClientPath $ClientPath -OutFile $configPath
+& (Join-Path $PSScriptRoot 'render-config.ps1') -ClientPath $clients -OutFile $configPath
 
 # --- 3. Install Sysmon or update its configuration ---------------------------------------------
 $installed = Get-InstalledSysmon
@@ -251,25 +318,30 @@ else {
     Write-Host "Sysmon installed (service '$($installed.ServiceName)')."
 }
 
-# --- 4. Exploit Protection: the client may not start other programs ----------------------------
+# --- 4. Exploit Protection: the clients may not start other programs ---------------------------
 # Without the switch the setting stays as the last run of this script left it.
+$currentBlocks = Get-ChildProcessBlockList $state
 $blockWanted =
     if ($BlockChildProcesses) { $true }
     elseif ($AllowChildProcesses) { $false }
-    else { [bool] [string] (Get-StateValue $state 'childProcessBlockPath' '') }
-$block = Update-ChildProcessBlock `
-    ([string] (Get-StateValue $state 'childProcessBlockPath' '')) `
-    ([string] (Get-StateValue $state 'childProcessBlockBefore' 'NOTSET')) `
-    ([bool] (Get-StateValue $state 'childProcessBlockEntryBefore' $false)) `
-    ([IO.Path]::GetFullPath($ClientPath)) `
-    $blockWanted
+    else { $currentBlocks.Count -gt 0 }
+# Not for Battle.net clients: their launcher and crash reporter are child processes on purpose.
+$blockClients = @($clients | Where-Object { -not (Test-BattleNetClient $_) })
+if ($blockWanted) {
+    foreach ($path in @($clients | Where-Object { Test-BattleNetClient $_ })) {
+        Write-Host "Exploit Protection: not turned on for '$path' (installed by Battle.net, which starts helpers from the client)."
+    }
+}
+$block = Update-ChildProcessBlocks $currentBlocks $blockClients $blockWanted
 
 # --- 5. Remember what was done, for uninstall.ps1 and for the service --------------------------
-# The service reads the client path from this file when it starts, so it is written first.
+# The service reads the client paths from this file when it starts, so it is written first.
 $replaced = [bool] ($replacedForeignConfig -or ($null -ne $state -and $state.replacedForeignConfig))
 function Write-InstallState([bool] $serviceInstalled) {
     [ordered]@{
-        clientPath                = [IO.Path]::GetFullPath($ClientPath)
+        # The first client alone, as installations that watched one client wrote it; all of them in clientPaths.
+        clientPath                = $clients[0]
+        clientPaths               = @($clients)
         sysmonServiceName         = $installed.ServiceName
         sysmonExe                 = $installed.Exe
         sysmonInstalledByRceGuard = [bool] $sysmonInstalledByRceGuard
@@ -277,37 +349,56 @@ function Write-InstallState([bool] $serviceInstalled) {
         sysmonEulaKeyCreated      = [bool] $sysmonEulaKeyCreated
         installedBySid            = [string] $installedBySid
         replacedForeignConfig     = $replaced
-        # The client RCEGuard turned "Do not allow child processes" on for ('' if none), and what the setting was before.
-        childProcessBlockPath     = [string] $block.Path
-        childProcessBlockBefore   = [string] $block.Before
-        # Whether Windows had an Exploit Protection entry for that client before; if not, the entry goes completely.
-        childProcessBlockEntryBefore = [bool] $block.EntryBefore
+        # The clients RCEGuard turned "Do not allow child processes" on for: Path, the setting before
+        # (Before), and whether Windows had an Exploit Protection entry for it before (EntryBefore;
+        # if not, the entry goes completely).
+        childProcessBlocks        = @($block.Entries)
         serviceInstalled          = $serviceInstalled
         updatedUtc                = (Get-Date).ToUniversalTime().ToString('o')
-    } | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding UTF8
 }
 
 $existingService = Get-GuardService
 $serviceIsOurs = $null -ne $existingService -and (Test-GuardServiceIsOurs $existingService)
 Write-InstallState $serviceIsOurs
 
-if ($block.Problem) {
+if (@($block.Problems).Count -gt 0) {
     # After the state was written: it says how far the change got, so the next run and uninstall.ps1 can go on from there.
-    throw "The Exploit Protection setting could not be changed: $($block.Problem)`nThe sensor is installed; the guard service was not touched. Fix the cause and run install.ps1 again."
+    throw "The Exploit Protection setting could not be changed: $($block.Problems -join '; ')`nThe sensor is installed; the guard service was not touched. Fix the cause and run install.ps1 again."
 }
 
 Write-Host ''
-Write-Host "RCEGuard sensor is active for '$([IO.Path]::GetFullPath($ClientPath))'."
-
-if ($Learning) {
-    # Before the service starts: it reads the configuration once, at its start.
-    $settings = [ordered]@{
-        profiles = @([ordered]@{ name = 'Default'; clientPath = [IO.Path]::GetFullPath($ClientPath); learning = $true })
-    }
-    [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+Write-Host "RCEGuard sensor is active for $($clients.Count) client(s):"
+foreach ($path in $clients) {
+    $kind = if (Test-BattleNetClient $path) { 'Battle.net, report only' } else { 'standalone' }
+    Write-Host "  $path ($kind)"
 }
 
-# --- 6. The guard service ----------------------------------------------------------------------
+# --- 6. A profile for every client ---------------------------------------------------------------
+# Before the service starts: it reads the configuration once, at its start. The service program
+# does the editing ('--set-mode', '--add-client'): it keeps everything else in the file and checks the result.
+$configExe = if (-not $SkipService) { Join-Path $ServicePath $script:GuardExeName } else { Join-Path $script:GuardInstallDir $script:GuardExeName }
+$configArgs = @()
+if ($Learning) {
+    # There is no file yet (checked at the top): it is written from a profile per client, all learning.
+    $configArgs = @('--set-mode', 'learning')
+}
+elseif (Test-Path -LiteralPath $settingsPath) {
+    foreach ($path in $clients) { $configArgs += @('--add-client', $path) }
+}
+if ($configArgs.Count -gt 0) {
+    if (Test-Path -LiteralPath $configExe -PathType Leaf) {
+        & $configExe @configArgs
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Adding the profiles did not work out (exit code $LASTEXITCODE, see above). The clients without a profile are not judged by the guard until they have one."
+        }
+    }
+    else {
+        Write-Warning "'$configExe' was not found, so no profiles were added. The clients without a profile in '$settingsPath' are not judged by the guard."
+    }
+}
+
+# --- 7. The guard service ----------------------------------------------------------------------
 if (-not $SkipService) {
     Install-GuardService $ServicePath $installed.ServiceName $dataDir
     Write-InstallState $true
@@ -323,30 +414,32 @@ else {
     Write-Host 'The guard service was not installed (-SkipService). Watch the events with: .\show-events.ps1 -Follow'
 }
 
-# --- 7. The tray application -------------------------------------------------------------------
+# --- 8. The tray application -------------------------------------------------------------------
 if (-not $SkipTray) {
     Install-GuardTray $TrayPath
     Start-GuardTray
     Write-Host "RCEGuard tray application installed ('$script:TrayInstallDir'). It starts for every user at sign-in and was started now: look for the shield next to the clock."
 }
 
-# A look at the client file itself; never a reason for the installation to fail.
-try {
-    . (Join-Path $PSScriptRoot 'ClientFileTools.ps1')
-    $clientFile = Get-ClientFileInfo ([IO.Path]::GetFullPath($ClientPath))
-    $writableCode = @($clientFile.WritableExecutable | ForEach-Object { $_.Name })
-    if ($writableCode.Count -gt 0) {
-        Write-Host ''
-        Write-Host "Note: the client file has a section that is both writable and executable ($($writableCode -join ', ')): code that gets written there can run." -ForegroundColor Yellow
-        Write-Host "  '.\scripts\patch-client.ps1 -ClientPath <file> -CheckOnly' says more; see `"Patching the client`" in the README. RCEGuard does not change the file." -ForegroundColor Yellow
+# A look at the client files themselves; never a reason for the installation to fail.
+foreach ($path in $clients) {
+    try {
+        . (Join-Path $PSScriptRoot 'ClientFileTools.ps1')
+        $clientFile = Get-ClientFileInfo $path
+        $writableCode = @($clientFile.WritableExecutable | ForEach-Object { $_.Name })
+        if ($writableCode.Count -gt 0) {
+            Write-Host ''
+            Write-Host "Note: '$path' has a section that is both writable and executable ($($writableCode -join ', ')): code that gets written there can run." -ForegroundColor Yellow
+            Write-Host "  '.\scripts\patch-client.ps1 -ClientPath <file> -CheckOnly' says more; see `"Patching the client`" in the README. RCEGuard does not change the file." -ForegroundColor Yellow
+        }
     }
+    catch { Write-Verbose "The client file '$path' could not be looked at: $($_.Exception.Message)" }
 }
-catch { Write-Verbose "The client file could not be looked at: $($_.Exception.Message)" }
 
 if ($Learning) {
     Write-Host ''
-    Write-Host 'Learning mode is ON for this client.' -ForegroundColor Yellow
-    Write-Host '  RCEGuard watches the client and notes what it does. It terminates nothing and blocks nothing: the client is NOT protected while this is on.' -ForegroundColor Yellow
+    Write-Host 'Learning mode is ON for every client.' -ForegroundColor Yellow
+    Write-Host '  RCEGuard watches the clients and notes what they do. It terminates nothing and blocks nothing: the clients are NOT protected while this is on.' -ForegroundColor Yellow
     Write-Host "  After a session or two, look at what was noted: the button `"What was learned ...`" in the window of the tray application, or '$(Join-Path $script:GuardInstallDir $script:GuardExeName)' --learned" -ForegroundColor Yellow
     Write-Host "  Then put what you recognise into '$settingsPath', set `"learning`": false there and run: Restart-Service RCEGuard" -ForegroundColor Yellow
 }
