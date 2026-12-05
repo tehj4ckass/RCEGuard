@@ -835,6 +835,12 @@ public sealed class GuardWorker : BackgroundService
     /// <returns>True if the finding was reported.</returns>
     private bool Report(Finding finding, ProcessKiller? killer, FindingStore store, bool late)
     {
+        // Only logged and the user turned the rule quiet ("quietRules"): not worth a line anywhere.
+        if (loadedConfig?.IsQuiet(finding) == true)
+        {
+            return false;
+        }
+
         // The same alert again within the repeat window is counted on the stored finding, not reported anew.
         var decision = debouncer.Check(finding);
         if (!decision.Report)

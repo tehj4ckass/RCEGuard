@@ -39,6 +39,33 @@ public sealed record GuardConfig
 
     /// <summary>Where findings are reported besides the log and the database. Null: nowhere else.</summary>
     public NotifyConfig? Notify { get; init; }
+
+    /// <summary>
+    /// Rules (e.g. "R3", "R4") whose findings that are only logged are not recorded at all: not in the
+    /// log file, the database or the tray. Findings of these rules that alert or terminate are
+    /// recorded as always. Empty by default.
+    /// </summary>
+    public IReadOnlyList<string> QuietRules { get; init; } = [];
+
+    /// <summary>
+    /// Parts of program file names (e.g. "CompanionTool"). When a client opens a program whose file name
+    /// contains one of them (R7), that is reported as an alert of its own, whatever the access
+    /// rights, and neither bundled into a scan nor left out by allowedProcessAccess. Empty by default.
+    /// </summary>
+    public IReadOnlyList<string> MarkedPrograms { get; init; } = [];
+
+    /// <summary>True if the finding is only logged and its rule is in <see cref="QuietRules"/>.</summary>
+    public bool IsQuiet(Finding finding) =>
+        finding.Action == FindingAction.Log
+        && (QuietRules ?? []).Contains(finding.RuleId, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The entry of <see cref="MarkedPrograms"/> the file name of the program contains, or null.</summary>
+    public string? MarkFor(string programPath)
+    {
+        var cut = programPath.LastIndexOf('\\');
+        var fileName = cut < 0 ? programPath : programPath[(cut + 1)..];
+        return (MarkedPrograms ?? []).FirstOrDefault(part => fileName.Contains(part, StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 /// <summary>Notification settings.</summary>
@@ -180,6 +207,23 @@ public static class GuardConfigJson
         if (config.CpuAlertSeconds is < 5 or > 86400)
         {
             throw new FormatException($"cpuAlertSeconds must be between 5 and 86400, got {config.CpuAlertSeconds}.");
+        }
+
+        foreach (var rule in config.QuietRules ?? [])
+        {
+            if (rule is null || !System.Text.RegularExpressions.Regex.IsMatch(rule, "^[Rr][1-9]$"))
+            {
+                throw new FormatException($"quietRules takes rule ids R1 to R9, got '{rule}'.");
+            }
+        }
+
+        foreach (var part in config.MarkedPrograms ?? [])
+        {
+            // An empty part would mark every program; a path would never match a file name.
+            if (string.IsNullOrWhiteSpace(part) || part.Contains('\\') || part.Contains('/'))
+            {
+                throw new FormatException($"markedPrograms takes parts of program file names (e.g. \"CompanionTool\"), got '{part}'.");
+            }
         }
 
         if (config.Notify?.Ntfy is { Enabled: true } ntfy)

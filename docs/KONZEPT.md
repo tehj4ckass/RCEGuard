@@ -1722,3 +1722,29 @@ Rechners.
 - *Empfehlung in der Doku statt Funktion:* ein eigenes Standard-Windows-Konto zum Spielen. Nicht ausprobiert, ob
   der Battle.net-Launcher darin ohne Umwege läuft.
 - *Offen:* dieselbe Aufzeichnung für einen 3.3.5a-Client.
+
+## 26. Befunde eingrenzen, Begleitprogramme markieren (05.12.2026)
+
+Anlass: Der Inhaber spielt täglich mit RCEGuard. Die Befunde vom 28.11. bis 05.12.2026 (etwa 1.900, fast alle vom
+Battle.net-Client im Modus „report only“) wurden ausgewertet. Er möchte nur noch sehen, was wirklich zählt: Zugriffe
+des Clients oder von Warden auf fremden Speicher und Anzeichen für ausgeführten Code.
+
+- *Ergebnis der Auswertung:* Kein Anzeichen für RCE. R5, R6 und R9: keine Befunde. R1 nur für den Sprach-Helfer, den
+  der Client selbst mitbringt. R7 rund 40 Scans mit reinen Leserechten (`0x10`, `0x1000`, `0x1410`), beim
+  Battle.net-Client aus Code, der nicht aus einer Datei geladen wurde, beim 3.3.5a-Client aus einer DLL des
+  Anti-Cheats; nie Schreib- oder Thread-Rechte. Rauschen: R2 (~1.300, Verbindungen zu Servern des Herstellers und zu
+  Cloud-Anbietern ohne Allowlist), R3 MITTEL (Shader-Caches, Telemetrie, Datenordner über dem Programmordner), R4
+  INFO (`Services\Tcpip\Parameters`, schreibt Windows), R8 (gut zwei Kerne).
+- *`quietRules` (global):* Regeln, deren nur geloggte Befunde gar nicht mehr erfasst werden (keine Zeile in Log,
+  Datenbank, Tray). Was alarmiert oder beendet, bleibt; so meldet R3 abgelegte Programmdateien und R4
+  Autostart-Schlüssel weiter. Gefiltert wird im Dienst vor dem Entprellen.
+- *R2 nicht stumm, sondern Adressbereiche:* Ein echter Payload baut fast immer eine Verbindung auf; R2 bleibt
+  deshalb an. Der Inhaber hat entschieden, die Bereiche der Server (CIDR in `allowedRemote`, gab es schon) zu
+  erlauben. Grenze: Bereiche eines Cloud-Anbieters erlauben jeden Rechner, der dort gemietet ist.
+- *`markedPrograms` (global):* Teile von Dateinamen. Öffnet ein Client ein solches Programm, ist das ein eigener
+  R7-Befund HOCH mit Alarm, egal mit welchen Rechten; er wird nicht in den Scan gebündelt (der Bündler nimmt nur
+  geloggte R7-Befunde), und `allowedProcessAccess` blendet ihn nicht aus. Anlass: Der Scan liest auch den Speicher
+  eines Begleitprogramms des Inhabers; er will jeden solchen Zugriff einzeln sehen. Verglichen wird nur der Dateiname, nicht der
+  Ordner.
+- *Geprüft:* Unit-Tests (Markierung je Rechteart, mit Allowlist, am Bündler vorbei, nur Dateiname; Prüfung der
+  Einträge; `quietRules` nur für geloggte Befunde). Am installierten Dienst noch nicht.

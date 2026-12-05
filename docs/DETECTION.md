@@ -91,6 +91,21 @@ The same alert (same rule, client process and target) is reported once
 and then only counted for `repeatWindowSeconds`; the count is stored with the finding. Findings
 that terminate a process are never held back.
 
+## Quiet rules and marked programs
+
+`quietRules` drops findings that are only logged for the rules named, e.g. `["R3", "R4"]`: shader
+caches, telemetry files and network settings Windows writes for the client then leave no line
+in the log file, the database or the tray. What alerts or terminates is recorded as always, so a
+program file dropped outside the game folder (R3) or an autostart key (R4) still shows. Turning
+R2 quiet does not help against a client that talks to many servers: its findings alert. Give the
+profile the address ranges of the server instead (`allowedRemote` takes CIDR ranges).
+
+`markedPrograms` names programs whose every opening by a client you want to see, e.g.
+`["CompanionTool"]` (matched case-insensitively against the file name, not the folder). Such an access
+is an R7 alert of its own: it is not bundled into the scan it came with, and `allowedProcessAccess`
+does not hide it. It says which code asked, so a scan by an anti-cheat module the server sent shows
+as "called from code not loaded from a file".
+
 ## How fast findings arrive
 
 Findings arrive 0.6 to 1.1 seconds after the log entry (measured in the acceptance test), because

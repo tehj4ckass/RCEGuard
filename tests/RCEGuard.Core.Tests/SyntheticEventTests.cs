@@ -1,3 +1,4 @@
+using RCEGuard.Core.Configuration;
 using RCEGuard.Core.Rules;
 using RCEGuard.Core.Sysmon;
 
@@ -281,6 +282,82 @@ public class SyntheticEventTests
         var finding = Assert.Single(engine.Evaluate(Access(access)));
 
         Assert.Equal((Severity.High, FindingAction.Alert), (finding.Severity, finding.Action));
+    }
+
+    private const string Companion = @"C:\Tools\CompanionTool\CompanionToolPro.exe";
+
+    private static RuleEngine MarkingEngine(ClientProfile? profile = null) =>
+        new(new GuardConfig { Profiles = [profile ?? TestData.Profile()], MarkedPrograms = ["companiontool"] });
+
+    [Theory]
+    [InlineData("0x1410", "opened a marked program (companiontool) to read its memory (0x1410)")]
+    [InlineData("0x1000", "opened a marked program (companiontool) (0x1000)")]
+    [InlineData("0x0020", "opened a marked program (companiontool) with rights to change it (0x0020")]
+    [InlineData("garbage", "could not be read ('garbage')")]
+    public void R7_a_marked_program_alerts_whatever_the_rights(string access, string summaryPart)
+    {
+        var finding = Assert.Single(MarkingEngine().Evaluate(Access(access, target: Companion)));
+
+        Assert.Equal(("R7", Severity.High, FindingAction.Alert), (finding.RuleId, finding.Severity, finding.Action));
+        Assert.Contains(summaryPart, finding.Summary);
+        Assert.Equal(Companion, finding.Target);
+    }
+
+    [Fact]
+    public void R7_a_marked_program_is_reported_even_if_it_is_listed_and_not_bundled()
+    {
+        var engine = MarkingEngine(TestData.Profile() with { AllowedProcessAccess = [Companion] });
+        var marked = Assert.Single(engine.Evaluate(Access("0x1410", target: Companion)));
+
+        // In a scan the marked program comes out at once and on its own; the rest is held back as usual.
+        var bundler = new ScanBundler(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(60));
+        Assert.Empty(bundler.Add(Assert.Single(engine.Evaluate(Access("0x1410")))));
+        Assert.Same(marked, Assert.Single(bundler.Add(marked)));
+
+        // Only the file name counts: a folder named like the marked program marks nothing.
+        var other = Assert.Single(engine.Evaluate(Access("0x1410", target: @"C:\Tools\CompanionTool\helper.exe")));
+        Assert.Equal((Severity.Medium, FindingAction.Log), (other.Severity, other.Action));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData(@"C:\Tools\CompanionTool.exe")]
+    public void MarkedPrograms_takes_parts_of_file_names_only(string entry)
+    {
+        var config = new GuardConfig { Profiles = [TestData.Profile()], MarkedPrograms = [entry] };
+
+        var error = Assert.Throws<FormatException>(() => RCEGuard.Core.Configuration.GuardConfigJson.Validate(config));
+
+        Assert.Contains("markedPrograms takes parts of program file names", error.Message);
+    }
+
+    [Fact]
+    public void QuietRules_silence_only_what_is_merely_logged()
+    {
+        var config = RCEGuard.Core.Configuration.GuardConfigJson.Parse(
+            """{ "quietRules": ["R3", "r4"], "profiles": [ { "name": "Test", "clientPath": "C:\\Games\\Wow.exe" } ] }""");
+        Finding Make(string rule, FindingAction action) => new() { RuleId = rule, Severity = Severity.Medium, Action = action, Summary = "x" };
+
+        Assert.True(config.IsQuiet(Make("R3", FindingAction.Log)));
+        Assert.True(config.IsQuiet(Make("R4", FindingAction.Log)));
+        Assert.False(config.IsQuiet(Make("R3", FindingAction.Alert)));   // an executable dropped outside the folder
+        Assert.False(config.IsQuiet(Make("R4", FindingAction.Kill)));    // an autostart key
+        Assert.False(config.IsQuiet(Make("R7", FindingAction.Log)));
+    }
+
+    [Theory]
+    [InlineData("R0")]
+    [InlineData("R10")]
+    [InlineData("R3 ")]
+    [InlineData("connections")]
+    public void QuietRules_takes_rule_ids_only(string entry)
+    {
+        var config = new GuardConfig { Profiles = [TestData.Profile()], QuietRules = [entry] };
+
+        var error = Assert.Throws<FormatException>(() => RCEGuard.Core.Configuration.GuardConfigJson.Validate(config));
+
+        Assert.Contains("quietRules takes rule ids", error.Message);
     }
 
     [Fact]

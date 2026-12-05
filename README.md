@@ -96,6 +96,7 @@ The details, with what was measured, are in [docs/DETECTION.md](docs/DETECTION.m
 | R5 | unsigned module loaded from elsewhere outside the game folder | medium | log |
 | R6 | the client starts a thread in another program | critical | terminate client |
 | R7 | the client opens another program (not its own child) with rights to change it: write its memory, change its memory protection or start threads in it ("all access" includes that), or with rights that cannot be read | high | alert, also for a program on `allowedProcessAccess` |
+| R7 | the client opens a program named in `markedPrograms`, with any rights | high | alert, never bundled into a scan, also for a program on `allowedProcessAccess` |
 | R7 | the client opens another program to read its memory | medium | log; nothing for a program on `allowedProcessAccess` |
 | R7 | the client opens another program for less (ask about it, wait for it) | info | log; nothing for a program on `allowedProcessAccess` |
 | R8 | a client keeps more than `cpuAlertCores` processor cores busy on average over `cpuAlertSeconds` (1.0 = one core fully busy; `"cpuAlertCores": 0` turns the rule off) | medium | alert, once per stretch of high load |
@@ -226,6 +227,8 @@ change it. The service reads it when it starts, so restart the service after an 
   "lockdown": false,
   "cpuAlertCores": 2.0,
   "cpuAlertSeconds": 300,
+  "quietRules": [],
+  "markedPrograms": [],
   "profiles": [
     {
       "name": "Warmane",
@@ -252,6 +255,8 @@ Everything except `name` and `clientPath` is optional; the values shown are the 
 | `lockdown` | `false` | after a finding that terminates the client, Windows Firewall blocks every connection of that client until it is released |
 | `cpuAlertCores` | `2.0` | R8 reports above this many cores on average; `0` turns the rule off |
 | `cpuAlertSeconds` | `300` | the time R8 averages over |
+| `quietRules` | empty | rules (e.g. `["R3", "R4"]`) whose findings that are only logged are not recorded at all; their alerts and terminations are recorded as always |
+| `markedPrograms` | empty | parts of program file names (e.g. `["CompanionTool"]`); a client opening such a program is an R7 alert of its own, whatever the rights |
 | `notify` | – | `"ntfy": { "url": ..., "token": ... }` for messages to a phone, `"toast": false` to turn the pop-ups of the tray application off |
 | `profiles[].name` | – | unique name of the profile; must not contain `\|` |
 | `profiles[].clientPath` | – | full path of the client's program file |

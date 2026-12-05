@@ -533,16 +533,27 @@ public sealed class RuleEngine
         var access = e.Get("GrantedAccess");
         var kind = ProcessAccessRules.Classify(access);
         var known = profile.AllowedProcessAccess.Any(allowed => PathRules.Same(allowed, target));
+        var mark = config.MarkFor(target);
 
         // The allowlist is for looking at other programs (an anti-cheat scan does that). Rights to
         // change another program are what code injection starts with: no list entry makes that expected.
-        if (known && kind is ProcessAccessKind.Other or ProcessAccessKind.ReadsMemory)
+        // A marked program is always reported: the user asked to hear of every look at it.
+        if (known && mark is null && kind is ProcessAccessKind.Other or ProcessAccessKind.ReadsMemory)
         {
             return [];
         }
 
         var (severity, action, summary) = kind switch
         {
+            // Alerts, so the scan bundler passes it on its own instead of hiding it among the other programs.
+            ProcessAccessKind.Other or ProcessAccessKind.ReadsMemory when mark is not null => (
+                Severity.High, FindingAction.Alert,
+                kind == ProcessAccessKind.ReadsMemory
+                    ? $"The game client opened a marked program ({mark}) to read its memory ({access}): {target}"
+                    : $"The game client opened a marked program ({mark}) ({access}): {target}"),
+            ProcessAccessKind.Changes when mark is not null => (
+                Severity.High, FindingAction.Alert,
+                $"The game client opened a marked program ({mark}) with rights to change it ({access}: write its memory or start threads in it): {target}"),
             ProcessAccessKind.Changes => (
                 Severity.High, FindingAction.Alert,
                 $"The game client opened another program with rights to change it ({access}: write its memory or start threads in it): {target}"),
